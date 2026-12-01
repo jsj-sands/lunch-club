@@ -1,13 +1,13 @@
 {
   "version": 1,
-  "date": "2026-11-30",
+  "date": "2026-12-01",
   "status": "verified",
-  "checked_at": "2026-11-30T08:24:48Z",
-  "selected_post_url": "https://www.threads.com/@gangnambab/post/DgV4z0bkvhT",
+  "checked_at": "2026-12-01T11:50:25Z",
+  "selected_post_url": "https://www.threads.com/@gangnambab/post/DgYdhLWjWK-",
   "evidence": {
     "menu_frames": 7,
     "sampled_frames": 7,
-    "score": 99
+    "score": 105
   },
   "candidates_checked": 2,
   "diagnostics": [
