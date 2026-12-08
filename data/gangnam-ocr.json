@@ -1,33 +1,14 @@
 {
   "version": 1,
-  "date": "2026-12-07",
-  "status": "verified",
-  "checked_at": "2026-12-07T08:13:11Z",
-  "selected_post_url": "https://www.threads.com/@gangnambab/post/Dgn3Y-NCFyG",
+  "date": "2026-12-08",
+  "status": "unavailable",
+  "checked_at": "2026-12-08T08:13:01Z",
+  "selected_post_url": "",
   "evidence": {
-    "menu_frames": 7,
-    "sampled_frames": 7,
-    "score": 88
+    "menu_frames": 0,
+    "sampled_frames": 0,
+    "score": 0
   },
-  "candidates_checked": 2,
-  "diagnostics": [
-    {
-      "index": 1,
-      "kind": "video",
-      "status": "unavailable",
-      "frames": 0,
-      "menu_frames": 0,
-      "promotion_frames": 0,
-      "reason": "no_video_frames"
-    },
-    {
-      "index": 2,
-      "kind": "video",
-      "status": "verified",
-      "frames": 7,
-      "menu_frames": 7,
-      "promotion_frames": 0,
-      "reason": "ocr_verified"
-    }
-  ]
+  "candidates_checked": 0,
+  "diagnostics": []
 }
