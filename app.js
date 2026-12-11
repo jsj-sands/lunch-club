@@ -306,7 +306,7 @@
     if (!valid?.validPostURL(item?.postUrl)) return '';
     if (item.kind === 'video' && valid.validMediaURL(item.videoUrl)) {
       const poster = valid.validImageURL(item.posterUrl) ? ` poster="${esc(item.posterUrl)}"` : '';
-      return `<div class="gangnam-media-wrap"><div class="gangnam-video-portrait"><video class="gangnam-menu-video" id="gangnamMenuVideo${esc(suffix)}" controls muted playsinline preload="metadata"${poster} aria-label="강남밥상 메뉴 공지 게시물 영상. 일시정지하거나 재생 위치를 이동해서 메뉴표를 보세요."><source src="${esc(item.videoUrl)}" type="video/mp4">이 브라우저는 영상 재생을 지원하지 않습니다.</video></div><button class="gangnam-video-fit" type="button" data-action="gangnamVideoFit" aria-pressed="false">영상 전체 보기 ↔</button><p class="gangnam-menu-meta">카카오 메뉴 공지 화면을 담은 Threads 게시물입니다. 영상 속 메뉴표가 보이는 장면에서 정지해 주세요.</p></div>`;
+      return `<div class="gangnam-media-wrap"><div class="gangnam-video-portrait"><video class="gangnam-menu-video" id="gangnamMenuVideo${esc(suffix)}" controls muted playsinline preload="metadata"${poster} aria-label="${suffix === 'Preview' ? '강남밥상 미확인 게시물 미리보기' : '강남밥상 메뉴 공지 게시물 영상. 일시정지하거나 재생 위치를 이동해서 메뉴표를 보세요.'}"><source src="${esc(item.videoUrl)}" type="video/mp4">이 브라우저는 영상 재생을 지원하지 않습니다.</video></div><button class="gangnam-video-fit" type="button" data-action="gangnamVideoFit" aria-pressed="false">영상 전체 보기 ↔</button><p class="gangnam-menu-meta">${suffix === 'Preview' ? '메뉴표 여부를 아직 확인하지 못한 게시물입니다.' : '카카오 메뉴 공지 화면을 담은 Threads 게시물입니다. 영상 속 메뉴표가 보이는 장면에서 정지해 주세요.'}</p></div>`;
     }
     if (item.kind === 'image' && valid.validImageURL(item.imageUrl)) {
       return `<button class="menu-photo-button gangnam-photo-button" data-action="viewGangnamMenu" aria-label="강남밥상 메뉴 사진 크게 보기"><img id="gangnamMenuPhoto" src="${esc(item.imageUrl)}" alt="강남밥상 오늘의 식단 공지" loading="lazy" referrerpolicy="no-referrer"><span>메뉴 사진 확대 ↗</span></button>`;
@@ -347,6 +347,7 @@
     const activeConnection = connection;
     const timestamp = Math.floor(Date.now() / (3 * 60000));
     const request = (async () => {
+      let report = null;
       for (const address of [OCR_REPORT_URL, 'data/gangnam-ocr.json']) {
         try {
           const join = address.includes('?') ? '&' : '?';
@@ -355,13 +356,21 @@
           const payload = await response.json();
           if (activeConnection === connection && payload && typeof payload === 'object' &&
               payload.version === 1 && payload.date === currentDate) {
-            gangnamOcrVerdict = payload;
-            renderMenuCards();
-            return;
+            // A cached mirror can be stale; compare both when the first report is inconclusive.
+            const stamp = Date.parse(payload.checked_at);
+            if (!Number.isFinite(stamp)) continue;
+            if (!report || stamp > Date.parse(report.checked_at)) report = payload;
+            if (window.LunchOcrChoice?.reportPost?.(report, currentDate, Date.now())) break;
           }
         } catch (_) { /* Network/OCR unavailable: keep review candidates. */ }
       }
-      if (activeConnection === connection) { gangnamOcrVerdict = null; renderMenuCards(); }
+      if (activeConnection === connection) {
+        const previous = gangnamOcrVerdict;
+        const sameDayVerified = window.LunchOcrChoice?.reportPost?.(previous, currentDate, Date.now());
+        if (sameDayVerified && (!report || ['unavailable','unverified'].includes(report.status))) report = previous;
+        gangnamOcrVerdict = report;
+        renderMenuCards();
+      }
     })();
     gangnamOcrRequest = request;
     try { await request; } finally { if (gangnamOcrRequest === request) gangnamOcrRequest = null; }
@@ -375,6 +384,8 @@
     const oldServer = !!entry && !!entry.version && entry.version !== VERIFIED_GANGNAM_VERSION;
     const needsReview = ['ambiguous', 'unverified_menu'].includes(entry?.reason) && Array.isArray(entry.alternatives) && entry.alternatives.length > 0;
     const singleCandidate = needsReview && entry.alternatives.length === 1 && !entry.alternatives[0]?.promotion ? entry.alternatives[0] : null;
+    const verifiedOriginal = !ready && !gangnamDismissedOCR.has(date) && supported
+      ? window.LunchOcrChoice?.reportPost?.(gangnamOcrVerdict, date, Date.now()) : null;
     const badge = gangnamLoading ? '확인 중' : ready ? '메뉴 자동 표시' : singleCandidate ? '게시물 자동 미리보기' : needsReview ? '후보 ' + entry.alternatives.length + '개' : '조회 확인 필요';
     let content = '<div class="gangnam-menu-panel"><div class="gangnam-menu-heading"><span class="gangnam-menu-badge">THREADS</span><strong>강남밥상 메뉴 공지</strong><span class="auto-menu-badge">' + badge + '</span></div>';
     if (ready && !(entry.kind === 'image' && gangnamPhotoErrors.has(entry.imageUrl))) {
@@ -384,17 +395,19 @@
       if (entry.confidence === 'manual') content += '<div class="gangnam-pick-confirmed"><strong>팀원이 메뉴로 확인한 영상</strong><span>' + esc(nameOf(entry.selectedBy) || '팀원') + '님이 선택 · ' + esc(dateText(date)) +
         '</span><button class="text-button" data-action="gangnamUnpick">메뉴 지정 취소·다시 선택</button></div>';
       if (entry.refreshFailure) content += '<p class="inline-warning">새로 조회하지 못해 이전에 확인한 메뉴 게시물을 표시합니다. 아래 진단을 확인해 주세요.</p>';
+    } else if (verifiedOriginal) {
+      content += '<div class="gangnam-pick-confirmed"><strong>오늘 메뉴 게시물 자동 확인 완료</strong><span>메뉴표는 확인됐지만 영상 주소를 아직 동기화하지 못했어요. 새로고침하거나 아래에서 확인하세요.</span><a href="' + esc(verifiedOriginal) + '" target="_blank" rel="noopener noreferrer">확인된 메뉴표 원문 보기 ↗</a></div>';
     } else if (singleCandidate) {
-      content += '<div class="gangnam-auto-preview"><strong>오늘 올라온 게시물을 자동으로 보여드려요</strong><span>게시물이 한 개여서 별도로 선택할 필요가 없습니다. 영상의 식단 여부는 자동 분석 중이며, 화면에 보이는 메뉴 날짜를 확인해 주세요.</span></div>';
+      content += '<div class="gangnam-auto-preview"><strong>게시물 1개를 가져왔어요 · 자동 분석 대기</strong><span>메뉴표로 확인되기 전에는 식단으로 확정하지 않습니다. 아래는 미리보기입니다.</span></div>';
       content += gangnamMediaHTML(singleCandidate, 'Preview');
       content += '<div class="gangnam-single-actions"><a href="' + esc(singleCandidate.postUrl) + '" target="_blank" rel="noopener noreferrer">Threads 원문 보기 ↗</a></div>';
       if (shared.features.gangnamManualPick) content += '<details class="gangnam-optional-confirm"><summary>이 게시물을 팀 공식 메뉴로 확정하려면 (선택 사항)</summary><button class="secondary-button" data-action="gangnamMark" data-id="0">메뉴표 확인 후 공식 지정</button></details>';
     } else if (needsReview) {
       const candidates = entry.alternatives.slice(0, 4);
-      content += '<div class="gangnam-review-lead"><strong>게시물 ' + candidates.length + '개를 가져왔어요</strong>' +
-        '<p>Threads에서 메뉴라고 구별할 설명을 제공하지 않아 어느 영상이 식단인지 확정할 수 없어요. ' +
-        '<b>아래 영상을 바로 재생</b>한 뒤, 실제 메뉴표가 보이는 영상 하나만 선택하면 팀원 모두에게 표시됩니다.</p></div>';
-      content += '<div class="gangnam-review-list">' + candidates.map((p,i) => {
+      content += '<div class="gangnam-review-lead"><strong>게시물 ' + candidates.length + '개 · 메뉴 자동 분석 대기</strong>' +
+        '<p>영상 속 글자를 확인해 메뉴표만 자동 표시합니다. 직접 선택하지 않아도 됩니다. ' +
+        '필요한 경우에만 아래 후보를 확인할 수 있어요.</p></div>';
+      content += '<details class="gangnam-optional-confirm"><summary>후보 영상 직접 확인 (선택 사항)</summary><div class="gangnam-review-list">' + candidates.map((p,i) => {
         if (!window.LunchThreadsMenu?.validPostURL(p.postUrl)) return '';
         const video = p.kind === 'video' && window.LunchThreadsMenu.validMediaURL(p.videoUrl);
         const photo = p.kind === 'image' && window.LunchThreadsMenu.validImageURL(p.imageUrl);
@@ -421,7 +434,7 @@
       }).join('') + '</div>' +
         (shared.features.gangnamManualPick
           ? '<p class="gangnam-review-footnote">※ 메뉴표가 아닌 행사는 선택하지 마세요. 지정한 메뉴는 같은 날짜의 팀원에게 공유되며 언제든 취소할 수 있습니다. 재생이 안 되면 Threads에서 보기를 이용해 주세요.</p>'
-          : '<p class="inline-warning">팀원에게 메뉴를 지정하려면 공유 서버 업데이트가 필요해요. <a href="setup.html#update">업데이트 안내 ↗</a></p>');
+          : '<p class="inline-warning">팀원에게 메뉴를 지정하려면 공유 서버 업데이트가 필요해요. <a href="setup.html#update">업데이트 안내 ↗</a></p>') + '</details>';
     } else {
       let title = '아직 게시물을 조회하지 않았어요', detail = '게시물 조회가 완료되면 이곳에 표시됩니다.';
       if (!connection) { title = '팀 공유 연결 후 조회할 수 있어요'; detail = '기존 팀 공유 연결을 사용해 주세요.'; }
@@ -759,7 +772,7 @@
           if (result.kind === 'image') gangnamPhotoErrors.delete(result.imageUrl);
         } else if (['ambiguous', 'unverified_menu'].includes(result?.reason) && Array.isArray(result.alternatives)) {
           const alternatives = result.alternatives.filter(p => window.LunchThreadsMenu?.validPostURL(p.postUrl) && window.LunchThreadsMenu?.seoulDate(p.publishedAt) === when &&
-            (p.kind === 'video' ? window.LunchThreadsMenu.validMediaURL(p.videoUrl) : window.LunchThreadsMenu.validImageURL(p.imageUrl))).slice(0,3);
+            (p.kind === 'video' ? window.LunchThreadsMenu.validMediaURL(p.videoUrl) : window.LunchThreadsMenu.validImageURL(p.imageUrl))).slice(0,4);
           gangnamMenus[when] = { ok: false, date: when, reason: result.reason, alternatives, version: result.version, diagnostics: result.diagnostics, checkedAt: result.checkedAt };
         } else {
           const failure = { ok: false, date: when, reason: result?.ok && result?.version !== VERIFIED_GANGNAM_VERSION ? 'old_server' : result?.reason || 'unavailable', version: result?.version, diagnostics: result?.diagnostics, checkedAt: result?.checkedAt };
@@ -768,7 +781,7 @@
         try { write(KEYS.gangnam, Object.fromEntries(Object.entries(gangnamMenus).sort(([a],[b]) => b.localeCompare(a)).slice(0, 14))); } catch (_) {}
       } catch (_) { if (target === connection) { const failure = { ok: false, date: when, reason: 'transport_error' }; gangnamMenus[when] = gangnamMenus[when]?.ok ? { ...gangnamMenus[when], refreshFailure: failure } : failure; } }
       finally { if (gangnamRequests[when] === task) delete gangnamRequests[when]; gangnamLoading = Object.keys(gangnamRequests).length > 0; renderMenuCards();
-        if (target === connection && when === C.today() && gangnamMenus[when]?.alternatives?.length) loadGangnamOcr(force); }
+        if (target === connection && when === C.today()) loadGangnamOcr(force); }
     });
     gangnamRequests[when] = task;
     return task;

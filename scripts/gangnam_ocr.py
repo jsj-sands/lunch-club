@@ -32,6 +32,7 @@ VERSION = 1
 FEED_URLS = (
     "https://rsshub.gneko.io/threads/gangnambab",
     "https://rsshub.isrss.com/threads/gangnambab",
+    "https://rsshub.uocat.com/threads/gangnambab",
 )
 RSS_HOSTS = {"rsshub.gneko.io", "rsshub.isrss.com", "rsshub.uocat.com"}
 MEDIA_SUFFIXES = (
@@ -55,7 +56,7 @@ SAMPLE_SECONDS = (0.45, 1.2, 1.95, 2.7, 3.45, 4.2, 5.1, 6.2, 7.6)
 
 
 def allowed(url: str, media: bool = False) -> bool:
-    if not isinstance(url, str) or len(url) > 3000:
+    if not isinstance(url, str) or len(url) > (6000 if media else 3000):
         return False
     try:
         p = urllib.parse.urlsplit(url)
@@ -257,7 +258,7 @@ def images_from_video(path: Path, folder: Path) -> list[Path]:
     return frames
 
 
-def inspect_post(post: dict) -> dict:
+def inspect_media(post: dict) -> dict:
     result = {"post_url": post["post_url"], "kind": post["kind"],
               "status": "unavailable", "strong_frames": 0,
               "supporting_frames": 0, "promotion_frames": 0, "sampled_frames": 0, "score": 0,
@@ -312,18 +313,45 @@ def inspect_post(post: dict) -> dict:
     return result
 
 
+def inspect_post(post: dict) -> dict:
+    """Try another public CDN URL for the same post if decoding/download failed."""
+    urls = list(dict.fromkeys([post["media_url"], *post.get("alternate_media_urls", [])]))
+    for url in urls[:3]:
+        result = inspect_media({**post, "media_url": url})
+        if result["status"] == "verified" or result["sampled_frames"] > 0:
+            return result
+    return result
+
+
 def get_posts(day: str) -> tuple[list[dict], bool]:
+    # A reachable mirror may still be stale, or contain an expired video URL.
+    # Merge same-day results across allowed mirrors instead of trusting the first.
+    by_url = {}
+    available = False
     for url in FEED_URLS:
+        host = urllib.parse.urlsplit(url).hostname
         try:
             xml = download(url, media=False, limit=MAX_FEED).decode("utf-8", "replace")
-            # A successful feed with no posts today is different from a broken feed.
             posts = parse_feed(xml, day)
-            print("RSS response accepted; candidate count:", len(posts))
-            return posts, True
-        except (ValueError, urllib.error.URLError, OSError, ET.ParseError, TimeoutError):
-            continue
-    print("RSS sources were not reachable or returned invalid XML")
-    return [], False
+            available = True
+            print("RSS response accepted:", host, "candidate count:", len(posts))
+            for post in posts:
+                key = post["post_url"]
+                if key not in by_url:
+                    by_url[key] = {**post, "alternate_media_urls": []}
+                else:
+                    existing = by_url[key]
+                    if post["kind"] == existing["kind"]:
+                        if post["media_url"] != existing["media_url"] and post["media_url"] not in existing["alternate_media_urls"]:
+                            existing["alternate_media_urls"].append(post["media_url"])
+                    elif post["kind"] == "video":
+                        by_url[key] = {**post, "alternate_media_urls": []}
+        except (ValueError, urllib.error.URLError, OSError, ET.ParseError, TimeoutError) as exc:
+            print("RSS source unavailable:", host, type(exc).__name__)
+    if not available:
+        print("RSS sources were not reachable or returned invalid XML")
+    posts = sorted(by_url.values(), key=lambda p: p["published_at"], reverse=True)
+    return posts[:MAX_POSTS], available
 
 
 def choose_results(results: list[dict]) -> tuple[str, str, dict | None]:

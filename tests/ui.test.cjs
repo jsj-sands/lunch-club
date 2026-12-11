@@ -1807,7 +1807,7 @@ test('강남밥상 조회에서 단일 5초 홍보물은 화면에 노출하지 
  assert.doesNotMatch(html,/<video\b|gangnam-short-candidate|data-menu-short-picker/);
  assert.match(html,/href="https:\/\/www\.threads\.com\/@gangnambab"/);
 });
-test('강남밥상 후보 영상이 여러 개여도 자동 재생하지 않고 게시물 원문만 제공한다',async()=>{
+test('강남밥상 미확인 게시물이 한 개면 메뉴 확정 없이 미리보기와 원문을 제공한다',async()=>{
  const source='https://www.threads.com/@gangnambab/post/UnconfirmedA';
  const server=req=>{
   if(req.action==='state')return basicSharedState(req,{features:{...sharedFeatures,gangnamMenu:true}});
@@ -1822,6 +1822,8 @@ test('강남밥상 후보 영상이 여러 개여도 자동 재생하지 않고 
  const ui=await boot({connected:true,server,identity:'seongjun'});
  const html=ui.element('restaurantCards').innerHTML;
  assert.match(visibleText(html),/게시물 1개를 가져왔어요/);
+ assert.match(visibleText(html),/메뉴표로 확인되기 전에는 식단으로 확정하지 않습니다/);
+ assert.doesNotMatch(html,/메뉴 자동 표시/);
  assert.match(html,/href="https:\/\/www\.threads\.com\/@gangnambab\/post\/UnconfirmedA"/);
  assert.doesNotMatch(html,/<details><summary>영상·사진 직접 확인하기<\/summary>/);
  assert.match(html,/preload="metadata"/);
@@ -1866,7 +1868,8 @@ test('Threads 설명이 @gangnambab뿐이어도 영상 후보를 번호·시각�
  };
  const ui=await boot({connected:true,server,post,identity:'seongjun'});
  const initial=ui.element('restaurantCards').innerHTML;
- assert.match(initial,/영상·사진 1/);
+ assert.match(initial,/게시물 1개를 가져왔어요/);
+ assert.match(initial,/공식 메뉴로 확정하려면 \(선택 사항\)/);
  assert.match(initial,/data-action="gangnamMark"/);
  assert.match(initial,/preload="metadata"/);
  await ui.action('gangnamMark','0');
@@ -1878,7 +1881,7 @@ test('Threads 설명이 @gangnambab뿐이어도 영상 후보를 번호·시각�
  assert.match(other.element('restaurantCards').innerHTML,/팀원이 메뉴로 확인한 영상/);
  await ui.action('gangnamUnpick');
  assert.equal(calls[1].op.type,'gangnamClear');
- assert.match(ui.element('restaurantCards').innerHTML,/영상·사진 1/);
+ assert.match(ui.element('restaurantCards').innerHTML,/게시물 1개를 가져왔어요/);
 });
 
 test('강남밥상 같은 날짜에 제목 없는 영상 3개가 오면 영상이 바로 보이고 번호·시각·팀 공유 선택이 표시된다',async()=>{
@@ -1896,7 +1899,8 @@ test('강남밥상 같은 날짜에 제목 없는 영상 3개가 오면 영상�
  };
  const ui=await boot({connected:true,server,identity:'seongjun'});
  const html=ui.element('restaurantCards').innerHTML;
- assert.match(html,/영상 3개 확인 필요/);
+ assert.match(html,/게시물 3개 · 메뉴 자동 분석 대기/);
+ assert.match(html,/<details class="gangnam-optional-confirm"><summary>후보 영상 직접 확인 \(선택 사항\)/);
  assert.match(html,/영상·사진 1/);
  assert.match(html,/영상·사진 2/);
  assert.match(html,/영상·사진 3/);
@@ -1930,4 +1934,21 @@ test('자동 OCR 결과가 서버의 식단 미확인 후보와 정확히 일치
  assert.doesNotMatch(ui.element('restaurantCards').innerHTML,/data-action="gangnamMark"/);
  await ui.action('gangnamReviewOcr');
  assert.match(ui.element('restaurantCards').innerHTML,/data-action="gangnamMark"/);
+});
+
+test('오늘 OCR 확인 메뉴와 공유 서버 후보가 다르면 검증된 원문을 제공하고 다른 영상은 자동 선택하지 않는다',async()=>{
+ const post='https://www.threads.com/@gangnambab/post/VerifiedMenuB';
+ const server=req=>{
+  if(req.action==='state')return basicSharedState(req,{features:{...sharedFeatures,gangnamMenu:true,gangnamManualPick:true}});
+  if(req.action==='gangnamMenu')return {ok:false,date:'2026-10-19',version:'20261125-gangnam-review',reason:'unverified_menu',alternatives:[{postUrl:'https://www.threads.com/@gangnambab/post/CookingA',kind:'video',videoUrl:'https://video.cdninstagram.com/clip/cooking.mp4',publishedAt:'2026-10-19T02:00:00Z',promotion:false}]};
+  throw Error('Unexpected '+req.action);
+ };
+ const ocrFetch=async()=>({ok:true,json:async()=>({version:1,date:'2026-10-19',status:'verified',selected_post_url:post,checked_at:fixedTime,evidence:{menu_frames:4,sampled_frames:7,score:37}})});
+ const ui=await boot({connected:true,server,identity:'seongjun',ocrFetch});
+ await ui.action('refreshGangnamMenu');
+ const html=ui.element('restaurantCards').innerHTML;
+ assert.match(html,/오늘 메뉴 게시물 자동 확인 완료/);
+ assert.match(html,/href="https:\/\/www\.threads\.com\/@gangnambab\/post\/VerifiedMenuB"/);
+ assert.doesNotMatch(html,/cooking\.mp4/);
+ assert.doesNotMatch(html,/data-action="gangnamMark"/);
 });

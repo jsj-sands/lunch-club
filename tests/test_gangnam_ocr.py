@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import gangnam_ocr as O
@@ -74,6 +75,27 @@ class MenuOcrTests(unittest.TestCase):
         self.assertEqual(O.choose_results([promo,good])[:2],('verified',POST))
         other={**good,'post_url':POST+'3','score':25}
         self.assertEqual(O.choose_results([good,other])[0],'ambiguous')
+
+    def test_stale_first_mirror_does_not_hide_today_menu(self):
+        old = '<rss><channel>'+item('어제 식단', date="Tue, 24 Nov 2026 01:05:00 +0000")+'</channel></rss>'
+        today = '<rss><channel>'+item('오늘 메뉴')+'</channel></rss>'
+        other = today.replace(VIDEO, 'https://video.cdninstagram.com/v/fresh.mp4')
+        with patch.object(O, 'download', side_effect=[old.encode(), today.encode(), other.encode()]):
+            posts, available = O.get_posts(DATE)
+        self.assertTrue(available)
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0]['post_url'], POST)
+        self.assertEqual(posts[0]['alternate_media_urls'], ['https://video.cdninstagram.com/v/fresh.mp4'])
+
+    def test_expired_media_url_uses_other_mirror(self):
+        post = {'post_url': POST, 'kind': 'video', 'media_url': VIDEO,
+                'alternate_media_urls': ['https://video.cdninstagram.com/v/fresh.mp4']}
+        failed = {'status':'unavailable', 'sampled_frames':0}
+        good = {'status':'verified', 'sampled_frames':7}
+        with patch.object(O, 'inspect_media', side_effect=[failed, good]) as inspect:
+            self.assertEqual(O.inspect_post(post), good)
+        self.assertEqual(inspect.call_count, 2)
+        self.assertEqual(inspect.call_args.args[0]['media_url'], post['alternate_media_urls'][0])
 
     def test_invalid_post_is_rejected(self):
         self.assertEqual(O.valid_post('https://evil.example/@gangnambab/post/abc'),'')

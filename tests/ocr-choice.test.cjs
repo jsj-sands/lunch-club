@@ -27,3 +27,11 @@ test('OCR post must match one approved non-promotion candidate',()=>{
  assert.equal(O.pick(posts,{...verdict,selected_post_url:'https://www.threads.com/@gangnambab/post/Other'},day,now),null);
  assert.equal(O.pick({...posts,alternatives:[{...posts.alternatives[0],promotion:true}]},verdict,day,now),null);
 });
+
+test('OCR matches the same Threads post even if the feed uses a legacy link or tracking query',()=>{
+ const alternatives=[{...posts.alternatives[0],postUrl:'https://www.threads.net/t/LunchMenuA?x=1'}];
+ assert.equal(O.pick({...posts,alternatives},verdict,day,now)?.confidence,'ocr');
+ assert.equal(O.reportPost(verdict,day,now),selected);
+ assert.equal(O.reportPost({...verdict,status:'ambiguous'},day,now),null);
+ assert.equal(O.pick({...posts,date:'2026-11-24'},verdict,day,now),null);
+});
